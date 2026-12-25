@@ -5,7 +5,12 @@ from __future__ import annotations
 import logging
 import os
 
-from dotenv import load_dotenv
+try:
+    from dotenv import load_dotenv
+except ImportError:  # dotenv only needed for local .env files
+    def load_dotenv(*_args, **_kwargs):
+        return False
+
 from telegram import Update
 from telegram.constants import ChatAction
 from telegram.ext import (
