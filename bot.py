@@ -1,0 +1,136 @@
+"""Telegram bot that downloads TikTok and Instagram videos."""
+
+from __future__ import annotations
+
+import logging
+import os
+
+from dotenv import load_dotenv
+from telegram import Update
+from telegram.constants import ChatAction
+from telegram.ext import (
+    Application,
+    CommandHandler,
+    ContextTypes,
+    MessageHandler,
+    filters,
+)
+
+from downloader import DownloadError, cleanup, download_video, extract_url
+
+load_dotenv()
+
+BOT_TOKEN = os.getenv("BOT_TOKEN", "")
+COOKIES_FILE = os.getenv("COOKIES_FILE") or None
+
+# روی پلتفرم‌هایی مثل Railway فایل‌سیستم موقتی است؛ می‌توان محتوای کوکی را
+# در متغیر محیطی COOKIES_CONTENT قرار داد تا در زمان اجرا فایل ساخته شود.
+if os.getenv("COOKIES_CONTENT"):
+    _cookies_path = "/tmp/cookies.txt"
+    with open(_cookies_path, "w", encoding="utf-8") as _f:
+        _f.write(os.environ["COOKIES_CONTENT"])
+    COOKIES_FILE = _cookies_path
+# Telegram Bot API upload limit is 50 MB (2 GB only for local Bot API server)
+MAX_FILE_SIZE_MB = int(os.getenv("MAX_FILE_SIZE_MB", "50"))
+MAX_FILE_SIZE = MAX_FILE_SIZE_MB * 1024 * 1024
+
+logging.basicConfig(
+    format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
+    level=logging.INFO,
+)
+logger = logging.getLogger(__name__)
+
+WELCOME_TEXT = (
+    "سلام! 👋\n"
+    "من می‌تونم ویدیوهای TikTok و Instagram رو برات دانلود کنم.\n\n"
+    "کافیه لینک ویدیو رو برام بفرستی:\n"
+    "• TikTok (لینک ویدیو یا لینک کوتاه vt.tiktok.com)\n"
+    "• Instagram (پست، Reel، IGTV)\n\n"
+    "دستورها: /help"
+)
+
+HELP_TEXT = (
+    "📖 راهنما:\n"
+    "1) لینک ویدیو TikTok یا Instagram رو کپی کن.\n"
+    "2) همون لینک رو برام بفرست.\n"
+    "3) صبر کن تا ویدیو دانلود و ارسال بشه.\n\n"
+    "⚠️ نکته‌ها:\n"
+    f"• حداکثر حجم فایل قابل ارسال {MAX_FILE_SIZE_MB} مگابایته.\n"
+    "• پست‌های خصوصی اینستاگرام بدون کوکی قابل دانلود نیستن.\n"
+    "• فقط ویدیوهای عمومی و بدون نقض کپی‌رایت رو دانلود کن."
+)
+
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await update.message.reply_text(WELCOME_TEXT)
+
+
+async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    await update.message.reply_text(HELP_TEXT)
+
+
+async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    message = update.effective_message
+    if not message or not message.text:
+        return
+
+    url = extract_url(message.text)
+    if not url:
+        await message.reply_text(
+            "لینک معتبر TikTok یا Instagram پیدا نکردم. "
+            "یه لینک ویدیو از تیک‌تاک یا اینستاگرام بفرست."
+        )
+        return
+
+    status_msg = await message.reply_text("⏳ در حال دانلود ویدیو...")
+    await message.chat.send_action(ChatAction.UPLOAD_VIDEO)
+
+    result = None
+    try:
+        result = await download_video(url, COOKIES_FILE)
+        size = result.file_path.stat().st_size
+
+        if size > MAX_FILE_SIZE:
+            await status_msg.edit_text(
+                f"⚠️ حجم ویدیو ({size / 1024 / 1024:.1f} مگابایت) بیشتر از حد مجاز "
+                f"({MAX_FILE_SIZE_MB} مگابایت) است و قابل ارسال نیست."
+            )
+            return
+
+        caption = f"🎬 {result.title}\n📱 {result.platform}"
+        with result.file_path.open("rb") as video_file:
+            await message.reply_video(
+                video=video_file,
+                caption=caption[:1024],
+                supports_streaming=True,
+                read_timeout=120,
+                write_timeout=120,
+            )
+        await status_msg.delete()
+    except DownloadError as exc:
+        await status_msg.edit_text(f"❌ {exc}")
+    except Exception:  # noqa: BLE001
+        logger.exception("Unexpected error while handling %s", url)
+        await status_msg.edit_text("❌ خطایی رخ داد. لطفاً چند لحظه بعد دوباره تلاش کن.")
+    finally:
+        if result is not None:
+            cleanup(result)
+
+
+def main() -> None:
+    if not BOT_TOKEN:
+        raise SystemExit(
+            "BOT_TOKEN تنظیم نشده است. فایل .env را از روی .env.example بساز."
+        )
+
+    app = Application.builder().token(BOT_TOKEN).build()
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("help", help_cmd))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
+
+    logger.info("Bot started.")
+    app.run_polling(allowed_updates=Update.ALL_TYPES)
+
+
+if __name__ == "__main__":
+    main()
