@@ -35,6 +35,7 @@ if os.getenv("COOKIES_CONTENT"):
     with open(_cookies_path, "w", encoding="utf-8") as _f:
         _f.write(os.environ["COOKIES_CONTENT"])
     COOKIES_FILE = _cookies_path
+
 # Telegram Bot API upload limit is 50 MB (2 GB only for local Bot API server)
 MAX_FILE_SIZE_MB = int(os.getenv("MAX_FILE_SIZE_MB", "50"))
 MAX_FILE_SIZE = MAX_FILE_SIZE_MB * 1024 * 1024
