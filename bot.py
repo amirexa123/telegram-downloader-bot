@@ -1,4 +1,4 @@
-"""Telegram bot that downloads TikTok and Instagram videos."""
+"""Telegram bot that downloads TikTok / Instagram / Pinterest / YouTube videos."""
 
 from __future__ import annotations
 
@@ -35,7 +35,6 @@ if os.getenv("COOKIES_CONTENT"):
     with open(_cookies_path, "w", encoding="utf-8") as _f:
         _f.write(os.environ["COOKIES_CONTENT"])
     COOKIES_FILE = _cookies_path
-
 # Telegram Bot API upload limit is 50 MB (2 GB only for local Bot API server)
 MAX_FILE_SIZE_MB = int(os.getenv("MAX_FILE_SIZE_MB", "50"))
 MAX_FILE_SIZE = MAX_FILE_SIZE_MB * 1024 * 1024
@@ -48,21 +47,24 @@ logger = logging.getLogger(__name__)
 
 WELCOME_TEXT = (
     "سلام! 👋\n"
-    "من می‌تونم ویدیوهای TikTok و Instagram رو برات دانلود کنم.\n\n"
+    "من می‌تونم ویدیوهای TikTok، Instagram، Pinterest و YouTube رو برات دانلود کنم.\n\n"
     "کافیه لینک ویدیو رو برام بفرستی:\n"
     "• TikTok (لینک ویدیو یا لینک کوتاه vt.tiktok.com)\n"
-    "• Instagram (پست، Reel، IGTV)\n\n"
+    "• Instagram (پست، Reel، IGTV یا صفحه‌ی شخصی)\n"
+    "• Pinterest (پین ویدیویی یا لینک کوتاه pin.it)\n"
+    "• YouTube (ویدیو، Shorts یا لینک کوتاه youtu.be)\n\n"
     "دستورها: /help"
 )
 
 HELP_TEXT = (
     "📖 راهنما:\n"
-    "1) لینک ویدیو TikTok یا Instagram رو کپی کن.\n"
+    "1) لینک ویدیو از TikTok، Instagram، Pinterest یا YouTube رو کپی کن.\n"
     "2) همون لینک رو برام بفرست.\n"
     "3) صبر کن تا ویدیو دانلود و ارسال بشه.\n\n"
     "⚠️ نکته‌ها:\n"
     f"• حداکثر حجم فایل قابل ارسال {MAX_FILE_SIZE_MB} مگابایته.\n"
-    "• پست‌های خصوصی اینستاگرام بدون کوکی قابل دانلود نیستن.\n"
+    "• پست‌ها و صفحه‌های خصوصی اینستاگرام بدون کوکی قابل دانلود نیستن.\n"
+    "• از صفحه‌ی شخصی اینستاگرام فقط جدیدترین ویدیو دانلود می‌شه.\n"
     "• فقط ویدیوهای عمومی و بدون نقض کپی‌رایت رو دانلود کن."
 )
 
@@ -83,8 +85,8 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     url = extract_url(message.text)
     if not url:
         await message.reply_text(
-            "لینک معتبر TikTok یا Instagram پیدا نکردم. "
-            "یه لینک ویدیو از تیک‌تاک یا اینستاگرام بفرست."
+            "لینک معتبر پیدا نکردم. "
+            "یه لینک از تیک‌تاک، اینستاگرام، پینترست یا یوتیوب بفرست."
         )
         return
 
@@ -134,7 +136,7 @@ def main() -> None:
     app.add_handler(CommandHandler("help", help_cmd))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
 
-    logger.info("Bot started.")
+    logger.info("Bot started. version=3 (tiktok+instagram+pinterest+youtube)")
     app.run_polling(allowed_updates=Update.ALL_TYPES)
 
 
