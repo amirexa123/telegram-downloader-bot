@@ -1,4 +1,4 @@
-"""Core download logic for TikTok / Instagram / Pinterest / YouTube using yt-dlp."""
+"""Core download logic for TikTok / Instagram / Pinterest using yt-dlp."""
 
 from __future__ import annotations
 
@@ -22,8 +22,6 @@ SUPPORTED_HOSTS = {
     "instagram.com", "instagr.am",
     # Pinterest
     "pinterest.com", "pin.it", "pinterest.co.uk", "pinterest.fr", "pinterest.de",
-    # YouTube
-    "youtube.com", "youtu.be", "m.youtube.com", "music.youtube.com",
 }
 
 # Instagram path segments that are NOT a user profile
@@ -52,8 +50,6 @@ def detect_platform(url: str) -> str:
         return "Instagram"
     if "pinterest" in host or host == "pin.it":
         return "Pinterest"
-    if "youtube" in host or "youtu.be" in host:
-        return "YouTube"
     return "Video"
 
 
