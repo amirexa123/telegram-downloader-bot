@@ -1,24 +1,35 @@
-"""Core download logic for TikTok / Instagram videos using yt-dlp."""
+"""Core download logic for TikTok / Instagram / Pinterest / YouTube using yt-dlp."""
 
 from __future__ import annotations
 
 import asyncio
-import os
 import re
 import shutil
 import tempfile
-import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlparse
 
 import yt_dlp
 
 URL_RE = re.compile(r"https?://[^\s<>\"']+")
 
 SUPPORTED_HOSTS = {
+    # TikTok
     "tiktok.com", "vt.tiktok.com", "vm.tiktok.com",
+    # Instagram
     "instagram.com", "instagr.am",
+    # Pinterest
+    "pinterest.com", "pin.it", "pinterest.co.uk", "pinterest.fr", "pinterest.de",
+    # YouTube
+    "youtube.com", "youtu.be", "m.youtube.com", "music.youtube.com",
+}
+
+# Instagram path segments that are NOT a user profile
+_IG_NON_PROFILE = {
+    "p", "reel", "reels", "tv", "stories", "explore", "accounts",
+    "direct", "about", "developer", "legal", "privacy",
 }
 
 
@@ -33,6 +44,35 @@ def extract_url(text: str) -> Optional[str]:
     return None
 
 
+def detect_platform(url: str) -> str:
+    host = (urlparse(url).hostname or "").lower()
+    if "tiktok" in host:
+        return "TikTok"
+    if "instagram" in host or "instagr.am" in host:
+        return "Instagram"
+    if "pinterest" in host or host == "pin.it":
+        return "Pinterest"
+    if "youtube" in host or "youtu.be" in host:
+        return "YouTube"
+    return "Video"
+
+
+def is_instagram_profile(url: str) -> bool:
+    """True when the URL points to an Instagram user profile (not a single post)."""
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    if "instagram" not in host and "instagr.am" not in host:
+        return False
+    parts = [p for p in parsed.path.split("/") if p]
+    if not parts:
+        return False
+    first = parts[0].lower()
+    if first in _IG_NON_PROFILE:
+        return False
+    # profile: /username or /username/  (single segment)
+    return len(parts) == 1
+
+
 @dataclass
 class DownloadResult:
     file_path: Path
@@ -44,12 +84,12 @@ class DownloadError(Exception):
     """Raised with a user-friendly Persian message."""
 
 
-def _build_opts(cookies_file: Optional[str], out_dir: Path) -> dict:
+def _build_opts(cookies_file: Optional[str], out_dir: Path, profile: bool = False) -> dict:
     opts = {
         "outtmpl": str(out_dir / "%(id)s.%(ext)s"),
         "format": "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best",
         "merge_output_format": "mp4",
-        "noplaylist": True,
+        "noplaylist": not profile,
         "quiet": True,
         "no_warnings": True,
         "restrictfilenames": True,
@@ -64,40 +104,50 @@ def _build_opts(cookies_file: Optional[str], out_dir: Path) -> dict:
             )
         },
     }
+    if profile:
+        # فقط جدیدترین ویدیوی صفحه‌ی شخصی
+        opts["playlistend"] = 1
+        opts["ignoreerrors"] = True
     if cookies_file and Path(cookies_file).exists():
         opts["cookiefile"] = cookies_file
     return opts
 
 
+def _pick_media(info: dict, out_dir: Path) -> Path:
+    requested = info.get("requested_downloads")
+    if requested:
+        fp = requested[0].get("filepath")
+        if fp and Path(fp).exists():
+            return Path(fp)
+    candidates = [
+        p for p in out_dir.iterdir()
+        if p.suffix.lower() in {".mp4", ".mkv", ".webm", ".mov", ".m4v"}
+    ]
+    if not candidates:
+        raise DownloadError("فایل ویدیو بعد از دانلود پیدا نشد.")
+    return max(candidates, key=lambda p: p.stat().st_size)
+
+
 def _download_sync(url: str, cookies_file: Optional[str]) -> DownloadResult:
     out_dir = Path(tempfile.mkdtemp(prefix="tgdl_"))
-    opts = _build_opts(cookies_file, out_dir)
+    profile = is_instagram_profile(url)
+    opts = _build_opts(cookies_file, out_dir, profile=profile)
+    platform = detect_platform(url)
 
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=True)
-            if info and "entries" in info:  # playlist/carousel -> first entry
-                entries = [e for e in info["entries"] if e]
-                info = entries[0] if entries else None
             if not info:
                 raise DownloadError("ویدیویی در این لینک پیدا نشد.")
 
-            file_path = None
-            requested = info.get("requested_downloads")
-            if requested:
-                file_path = Path(requested[0]["filepath"])
-            if not file_path or not file_path.exists():
-                # fallback: find the largest media file produced
-                candidates = [
-                    p for p in out_dir.iterdir()
-                    if p.suffix.lower() in {".mp4", ".mkv", ".webm", ".mov", ".m4v"}
-                ]
-                if not candidates:
-                    raise DownloadError("فایل ویدیو بعد از دانلود پیدا نشد.")
-                file_path = max(candidates, key=lambda p: p.stat().st_size)
+            if "entries" in info:  # playlist / profile / carousel -> first entry
+                entries = [e for e in info["entries"] if e]
+                if not entries:
+                    raise DownloadError("ویدیویی در این لینک پیدا نشد.")
+                info = entries[0]
 
+            file_path = _pick_media(info, out_dir)
             title = (info.get("title") or "video").strip()[:200]
-            platform = "TikTok" if "tiktok" in url.lower() else "Instagram"
             return DownloadResult(file_path, title, platform)
     except DownloadError:
         shutil.rmtree(out_dir, ignore_errors=True)
@@ -105,7 +155,7 @@ def _download_sync(url: str, cookies_file: Optional[str]) -> DownloadResult:
     except yt_dlp.utils.DownloadError as exc:
         shutil.rmtree(out_dir, ignore_errors=True)
         msg = str(exc).lower()
-        if "private" in msg or "login" in msg or "cookies" in msg:
+        if "private" in msg or "login" in msg or "cookies" in msg or "sign in" in msg:
             raise DownloadError(
                 "این پست خصوصی است یا نیاز به ورود دارد. "
                 "برای پست‌های خصوصی باید فایل کوکی مرورگر تنظیم شود."
