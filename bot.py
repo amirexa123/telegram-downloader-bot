@@ -35,9 +35,16 @@ if os.getenv("COOKIES_CONTENT"):
     with open(_cookies_path, "w", encoding="utf-8") as _f:
         _f.write(os.environ["COOKIES_CONTENT"])
     COOKIES_FILE = _cookies_path
-# Telegram Bot API upload limit is 50 MB (2 GB only for local Bot API server)
-MAX_FILE_SIZE_MB = int(os.getenv("MAX_FILE_SIZE_MB", "50"))
-MAX_FILE_SIZE = MAX_FILE_SIZE_MB * 1024 * 1024
+# 0 = بدون محدودیت حجم (پیش‌فرض).
+# توجه: Bot API رسمی تلگرام برای ارسال فایل محدودیت ۵۰ مگابایت دارد؛
+# برای فایل‌های بزرگ‌تر باید سرور محلی Bot API (telegram-bot-api) راه‌اندازی کنی
+# و آدرسش را در BASE_URL بگذاری (محدودیت تا ۲ گیگابایت).
+MAX_FILE_SIZE_MB = int(os.getenv("MAX_FILE_SIZE_MB", "0"))
+MAX_FILE_SIZE = MAX_FILE_SIZE_MB * 1024 * 1024 if MAX_FILE_SIZE_MB > 0 else 0
+
+# آدرس سرور محلی Bot API (اختیاری). مثال: http://localhost:8081/bot
+BASE_URL = os.getenv("BASE_URL") or None
+BASE_FILE_URL = os.getenv("BASE_FILE_URL") or None
 
 logging.basicConfig(
     format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
@@ -62,7 +69,10 @@ HELP_TEXT = (
     "2) همون لینک رو برام بفرست.\n"
     "3) صبر کن تا ویدیو دانلود و ارسال بشه.\n\n"
     "⚠️ نکته‌ها:\n"
-    f"• حداکثر حجم فایل قابل ارسال {MAX_FILE_SIZE_MB} مگابایته.\n"
+    + (f"• حداکثر حجم فایل قابل ارسال {MAX_FILE_SIZE_MB} مگابایته.\n"
+       if MAX_FILE_SIZE_MB > 0 else
+       "• محدودیت حجم داخلی نداریم؛ فقط محدودیت خود Bot API تلگرام اعمال می‌شه.\n")
+    +
     "• پست‌ها و صفحه‌های خصوصی اینستاگرام بدون کوکی قابل دانلود نیستن.\n"
     "• از صفحه‌ی شخصی اینستاگرام فقط جدیدترین ویدیو دانلود می‌شه.\n"
     "• فقط ویدیوهای عمومی و بدون نقض کپی‌رایت رو دانلود کن."
@@ -98,7 +108,7 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
         result = await download_video(url, COOKIES_FILE)
         size = result.file_path.stat().st_size
 
-        if size > MAX_FILE_SIZE:
+        if MAX_FILE_SIZE and size > MAX_FILE_SIZE:
             await status_msg.edit_text(
                 f"⚠️ حجم ویدیو ({size / 1024 / 1024:.1f} مگابایت) بیشتر از حد مجاز "
                 f"({MAX_FILE_SIZE_MB} مگابایت) است و قابل ارسال نیست."
@@ -111,18 +121,22 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
                 video=video_file,
                 caption=caption[:1024],
                 supports_streaming=True,
-                read_timeout=120,
-                write_timeout=120,
+                read_timeout=600,
+                write_timeout=600,
             )
-        await status_msg.delete()
     except DownloadError as exc:
         await status_msg.edit_text(f"❌ {exc}")
     except Exception:  # noqa: BLE001
         logger.exception("Unexpected error while handling %s", url)
         await status_msg.edit_text("❌ خطایی رخ داد. لطفاً چند لحظه بعد دوباره تلاش کن.")
     finally:
+        # فایل دانلودشده بلافاصله بعد از ارسال (یا خطا) از هارد پاک می‌شه
         if result is not None:
             cleanup(result)
+        try:
+            await status_msg.delete()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def main() -> None:
@@ -131,12 +145,17 @@ def main() -> None:
             "BOT_TOKEN تنظیم نشده است. فایل .env را از روی .env.example بساز."
         )
 
-    app = Application.builder().token(BOT_TOKEN).build()
+    builder = Application.builder().token(BOT_TOKEN)
+    if BASE_URL:
+        builder = builder.base_url(BASE_URL)
+    if BASE_FILE_URL:
+        builder = builder.base_file_url(BASE_FILE_URL)
+    app = builder.build()
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", help_cmd))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
 
-    logger.info("Bot started. version=3 (tiktok+instagram+pinterest+youtube)")
+    logger.info("Bot started. version=4 (no-limit + auto-cleanup)")
     app.run_polling(allowed_updates=Update.ALL_TYPES)
 
 
