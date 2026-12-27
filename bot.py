@@ -14,15 +14,13 @@ except ImportError:  # dotenv only needed for local .env files
         return False
 
 from telegram import (
-    InlineKeyboardButton,
-    InlineKeyboardMarkup,
+    ReplyKeyboardMarkup,
     Update,
 )
 from telegram.constants import ChatAction, ChatType
 from telegram.error import TelegramError
 from telegram.ext import (
     Application,
-    CallbackQueryHandler,
     CommandHandler,
     ContextTypes,
     MessageHandler,
@@ -144,30 +142,48 @@ PLATFORMS = {
     "pinterest": "Pinterest",
 }
 
-MAIN_KEYBOARD = InlineKeyboardMarkup(
+BTN_TIKTOK = "🎵 دانلود از تیک‌تاک"
+BTN_INSTAGRAM = "📸 دانلود از اینستاگرام"
+BTN_PINTEREST = "📌 دانلود از پینترست"
+BTN_HELP = "❓ راهنما"
+
+MAIN_KEYBOARD = ReplyKeyboardMarkup(
     [
-        [InlineKeyboardButton("🎵 دانلود از تیک‌تاک", callback_data="dl:tiktok")],
-        [InlineKeyboardButton("📸 دانلود از اینستاگرام", callback_data="dl:instagram")],
-        [InlineKeyboardButton("📌 دانلود از پینترست", callback_data="dl:pinterest")],
-        [InlineKeyboardButton("❓ راهنما", callback_data="help")],
-    ]
+        [BTN_TIKTOK],
+        [BTN_INSTAGRAM],
+        [BTN_PINTEREST],
+        [BTN_HELP],
+    ],
+    resize_keyboard=True,
 )
 
-ADMIN_KEYBOARD = InlineKeyboardMarkup(
+BTN_BROADCAST = "📢 ارسال پیام همگانی"
+BTN_DM = "✉️ پیام به یک کاربر"
+BTN_BAN = "🚫 اخراج کاربر"
+BTN_UNBAN = "✅ رفع اخراج کاربر"
+BTN_USERS = "👥 لیست کاربران"
+BTN_GROUPS = "🗂 لیست گروه‌ها"
+BTN_BACK = "⬅️ بازگشت"
+
+ADMIN_KEYBOARD = ReplyKeyboardMarkup(
     [
-        [InlineKeyboardButton("📢 ارسال پیام همگانی", callback_data="adm:broadcast")],
-        [InlineKeyboardButton("✉️ پیام به یک کاربر", callback_data="adm:dm")],
-        [InlineKeyboardButton("🚫 اخراج کاربر", callback_data="adm:ban")],
-        [InlineKeyboardButton("✅ رفع اخراج کاربر", callback_data="adm:unban")],
-        [InlineKeyboardButton("👥 لیست کاربران", callback_data="adm:users")],
-        [InlineKeyboardButton("🗂 لیست گروه‌ها", callback_data="adm:groups")],
-        [InlineKeyboardButton("⬅️ بازگشت", callback_data="adm:close")],
-    ]
+        [BTN_BROADCAST],
+        [BTN_DM],
+        [BTN_BAN, BTN_UNBAN],
+        [BTN_USERS],
+        [BTN_GROUPS],
+        [BTN_BACK],
+    ],
+    resize_keyboard=True,
 )
 
-BACK_TO_ADMIN = InlineKeyboardMarkup(
-    [[InlineKeyboardButton("⬅️ بازگشت به پنل", callback_data="adm:panel")]]
-)
+BACK_TO_ADMIN = ReplyKeyboardMarkup([[BTN_BACK]], resize_keyboard=True)
+
+PLATFORM_BUTTONS = {
+    BTN_TIKTOK: "tiktok",
+    BTN_INSTAGRAM: "instagram",
+    BTN_PINTEREST: "pinterest",
+}
 
 WELCOME_TEXT = (
     "سلام! 👋\n"
@@ -218,122 +234,6 @@ async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     await update.message.reply_text(HELP_TEXT, reply_markup=MAIN_KEYBOARD)
 
 
-async def on_callback(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    query = update.callback_query
-    await query.answer()
-    data = query.data or ""
-    user = update.effective_user
-    save_user(user)
-    save_group(update.effective_chat)
-
-    if is_banned(user.id):
-        await query.edit_message_text("⛔️ شما از ربات اخراج شده‌اید و امکان استفاده ندارید.")
-        return
-
-    if data == "help":
-        await query.edit_message_text(HELP_TEXT, reply_markup=MAIN_KEYBOARD)
-        return
-
-    if data.startswith("dl:"):
-        platform = data.split(":", 1)[1]
-        if platform not in PLATFORMS:
-            return
-        context.user_data["platform"] = platform
-        context.user_data.pop("admin_state", None)
-        await query.edit_message_text(
-            f"🔗 لینک ویدیوی {PLATFORMS[platform]} رو برام بفرست:",
-            reply_markup=InlineKeyboardMarkup(
-                [[InlineKeyboardButton("⬅️ بازگشت", callback_data="menu")]]
-            ),
-        )
-        return
-
-    if data == "menu":
-        context.user_data.pop("platform", None)
-        await query.edit_message_text(WELCOME_TEXT, reply_markup=MAIN_KEYBOARD)
-        return
-
-    # ---- Admin callbacks ----
-    if data.startswith("adm:"):
-        if not is_admin(user.id):
-            await query.edit_message_text("⛔️ دسترسی ندارید.")
-            return
-        action = data.split(":", 1)[1]
-        await handle_admin_callback(query, context, action)
-
-
-async def handle_admin_callback(query, context, action: str) -> None:
-    context.user_data.pop("platform", None)
-    if action == "panel":
-        context.user_data.pop("admin_state", None)
-        await query.edit_message_text("🛠 پنل مدیریت:", reply_markup=ADMIN_KEYBOARD)
-        return
-    if action == "close":
-        context.user_data.pop("admin_state", None)
-        await query.edit_message_text("پنل مدیریت بسته شد.", reply_markup=MAIN_KEYBOARD)
-        return
-    if action == "broadcast":
-        context.user_data["admin_state"] = "broadcast"
-        await query.edit_message_text(
-            "📢 متن پیام همگانی رو بفرست (برای همه‌ی کاربران غیراخراجی ارسال می‌شه):",
-            reply_markup=BACK_TO_ADMIN,
-        )
-        return
-    if action == "dm":
-        context.user_data["admin_state"] = "dm_id"
-        await query.edit_message_text(
-            "✉️ آیدی عددی کاربر مقصد رو بفرست:",
-            reply_markup=BACK_TO_ADMIN,
-        )
-        return
-    if action == "ban":
-        context.user_data["admin_state"] = "ban_id"
-        await query.edit_message_text(
-            "🚫 آیدی عددی کاربری که می‌خوای اخراج بشه رو بفرست:",
-            reply_markup=BACK_TO_ADMIN,
-        )
-        return
-    if action == "unban":
-        context.user_data["admin_state"] = "unban_id"
-        await query.edit_message_text(
-            "✅ آیدی عددی کاربری که می‌خوای رفع اخراج بشه رو بفرست:",
-            reply_markup=BACK_TO_ADMIN,
-        )
-        return
-    if action == "users":
-        rows = db.execute(
-            "SELECT user_id, username, first_name, banned FROM users ORDER BY joined_at DESC"
-        ).fetchall()
-        if not rows:
-            text = "هیچ کاربری ثبت نشده."
-        else:
-            lines = [f"👥 کاربران ({len(rows)}):"]
-            for uid, uname, fname, banned in rows[:200]:
-                uname_txt = f"@{uname}" if uname else "—"
-                flag = " 🚫" if banned else ""
-                lines.append(f"• {uid} | {uname_txt} | {fname or '—'}{flag}")
-            if len(rows) > 200:
-                lines.append(f"... و {len(rows) - 200} کاربر دیگر")
-            text = "\n".join(lines)
-        await query.edit_message_text(text[:4000], reply_markup=BACK_TO_ADMIN)
-        return
-    if action == "groups":
-        rows = db.execute(
-            "SELECT chat_id, title, link FROM groups ORDER BY added_at DESC"
-        ).fetchall()
-        if not rows:
-            text = "هیچ گروهی ثبت نشده."
-        else:
-            lines = [f"🗂 گروه‌ها ({len(rows)}):"]
-            for cid, title, link in rows[:200]:
-                lines.append(f"• {cid} | {title or '—'} | {link or 'لینک ندارد'}")
-            if len(rows) > 200:
-                lines.append(f"... و {len(rows) - 200} گروه دیگر")
-            text = "\n".join(lines)
-        await query.edit_message_text(text[:4000], reply_markup=BACK_TO_ADMIN)
-        return
-
-
 async def admin_panel_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
     user = update.effective_user
     save_user(user)
@@ -349,21 +249,95 @@ async def admin_panel_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE) ->
             return
     context.user_data.pop("platform", None)
     context.user_data.pop("admin_state", None)
+    context.user_data["admin_open"] = True
     await update.message.reply_text("🛠 پنل مدیریت:", reply_markup=ADMIN_KEYBOARD)
+
+
+async def handle_admin_action(message, context, text: str) -> None:
+    if text == BTN_BROADCAST:
+        context.user_data["admin_state"] = "broadcast"
+        await message.reply_text(
+            "📢 متن پیام همگانی رو بفرست (برای همه‌ی کاربران غیراخراجی ارسال می‌شه):",
+            reply_markup=BACK_TO_ADMIN,
+        )
+        return
+    if text == BTN_DM:
+        context.user_data["admin_state"] = "dm_id"
+        await message.reply_text("✉️ آیدی عددی کاربر مقصد رو بفرست:", reply_markup=BACK_TO_ADMIN)
+        return
+    if text == BTN_BAN:
+        context.user_data["admin_state"] = "ban_id"
+        await message.reply_text(
+            "🚫 آیدی عددی کاربری که می‌خوای اخراج بشه رو بفرست:", reply_markup=BACK_TO_ADMIN
+        )
+        return
+    if text == BTN_UNBAN:
+        context.user_data["admin_state"] = "unban_id"
+        await message.reply_text(
+            "✅ آیدی عددی کاربری که می‌خوای رفع اخراج بشه رو بفرست:", reply_markup=BACK_TO_ADMIN
+        )
+        return
+    if text == BTN_USERS:
+        rows = db.execute(
+            "SELECT user_id, username, first_name, banned FROM users ORDER BY joined_at DESC"
+        ).fetchall()
+        if not rows:
+            out = "هیچ کاربری ثبت نشده."
+        else:
+            lines = [f"👥 کاربران ({len(rows)}):"]
+            for uid, uname, fname, banned in rows[:200]:
+                uname_txt = f"@{uname}" if uname else "—"
+                flag = " 🚫" if banned else ""
+                lines.append(f"• {uid} | {uname_txt} | {fname or '—'}{flag}")
+            if len(rows) > 200:
+                lines.append(f"... و {len(rows) - 200} کاربر دیگر")
+            out = "\n".join(lines)
+        await message.reply_text(out[:4000], reply_markup=ADMIN_KEYBOARD)
+        return
+    if text == BTN_GROUPS:
+        rows = db.execute(
+            "SELECT chat_id, title, link FROM groups ORDER BY added_at DESC"
+        ).fetchall()
+        if not rows:
+            out = "هیچ گروهی ثبت نشده."
+        else:
+            lines = [f"🗂 گروه‌ها ({len(rows)}):"]
+            for cid, title, link in rows[:200]:
+                lines.append(f"• {cid} | {title or '—'} | {link or 'لینک ندارد'}")
+            if len(rows) > 200:
+                lines.append(f"... و {len(rows) - 200} گروه دیگر")
+            out = "\n".join(lines)
+        await message.reply_text(out[:4000], reply_markup=ADMIN_KEYBOARD)
+        return
 
 
 async def handle_admin_state(update: Update, context: ContextTypes.DEFAULT_TYPE) -> bool:
     """Returns True if the message was consumed by the admin flow."""
+    user = update.effective_user
+    message = update.effective_message
+    text = (message.text or "").strip()
+
+    if not is_admin(user.id):
+        context.user_data.pop("admin_state", None)
+        context.user_data.pop("admin_open", None)
+        return False
+
+    # دکمه‌های کیبورد پنل مدیریت
+    if text == BTN_BACK:
+        context.user_data.pop("admin_state", None)
+        context.user_data.pop("admin_open", None)
+        await message.reply_text("پنل مدیریت بسته شد.", reply_markup=MAIN_KEYBOARD)
+        return True
+
+    if text in (BTN_BROADCAST, BTN_DM, BTN_BAN, BTN_UNBAN, BTN_USERS, BTN_GROUPS):
+        context.user_data["admin_open"] = True
+        context.user_data.pop("admin_state", None)
+        await handle_admin_action(message, context, text)
+        return True
+
     state = context.user_data.get("admin_state")
     if not state:
         return False
-    user = update.effective_user
-    if not is_admin(user.id):
-        context.user_data.pop("admin_state", None)
-        return False
-
-    message = update.effective_message
-    text = (message.text or "").strip()
 
     if state == "broadcast":
         context.user_data.pop("admin_state", None)
@@ -452,6 +426,21 @@ async def handle_message(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if await handle_admin_state(update, context):
         return
 
+    text = message.text.strip()
+
+    # دکمه‌های کیبورد اصلی
+    if text in PLATFORM_BUTTONS:
+        platform = PLATFORM_BUTTONS[text]
+        context.user_data["platform"] = platform
+        await message.reply_text(
+            f"🔗 لینک ویدیوی {PLATFORMS[platform]} رو برام بفرست:",
+            reply_markup=MAIN_KEYBOARD,
+        )
+        return
+    if text == BTN_HELP:
+        await message.reply_text(HELP_TEXT, reply_markup=MAIN_KEYBOARD)
+        return
+
     url = extract_url(message.text)
     if not url:
         await message.reply_text(
@@ -530,10 +519,9 @@ def main() -> None:
     app.add_handler(CommandHandler("start", start))
     app.add_handler(CommandHandler("help", help_cmd))
     app.add_handler(CommandHandler("p", admin_panel_cmd))
-    app.add_handler(CallbackQueryHandler(on_callback))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_message))
 
-    logger.info("Bot started. version=5 (buttons + admin panel, no youtube)")
+    logger.info("Bot started. version=6 (reply keyboards)")
     app.run_polling(allowed_updates=Update.ALL_TYPES)
 
 
